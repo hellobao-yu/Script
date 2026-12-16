@@ -21,7 +21,7 @@ export function client(boot) {
 	const app = document.getElementById("app");
 	const layer = document.getElementById("layer");
 	const tool = boot.app || "Surge";
-	/** 面板之外的另一份配置：Surge 的模块参数、Loon 的插件参数、Stash 的覆写参数；Quantumult X 没有，退回内置默认值 */
+	/** 面板之外的另一份配置：Surge 的模块参数、Loon 的插件参数、Stash 的覆写参数；Quantumult X 和 Shadowrocket 没有，退回内置默认值 */
 	const source = {
 		Surge: { name: "模块参数", reset: "改用 Surge 模块参数里填的值" },
 		Loon: { name: "插件参数", reset: "改用 Loon 插件参数里填的值" },
@@ -592,7 +592,33 @@ export function client(boot) {
 			}
 		}
 		const same = item && item.id === chat.id ? "和对话用的是同一把密钥。\n" : "";
-		return group("绘图", rows, item ? same + "对话模型需要支持工具调用，才能自己决定要不要画图。\n图片要小于 9 MB。" : "选一家，就能让 Siri 画图。\n画图和对话用同一家的密钥。");
+		const searching = item && searchOn() ? "联网搜索打开着，这时不能画图。\n" : "";
+		return group("绘图", rows, item ? searching + same + "对话模型需要支持工具调用，才能自己决定要不要画图。\n图片要小于 9 MB。" : "选一家，就能让 Siri 画图。\n画图和对话用同一家的密钥。");
+	};
+
+	// ---------- 联网搜索 ----------
+
+	/** 联网搜索现在是不是打开（含还没保存的修改）。只有对话用 DeepSeek 时才算数 */
+	const searchOn = () => provider().id === "deepseek" && val("WebSearch") === "1";
+
+	/** DeepSeek 的联网搜索：开关 + 说明。选了别家服务商时不显示 */
+	const searchCard = () => {
+		if (provider().id !== "deepseek") return null;
+		const on = searchOn();
+		return h(
+			"section",
+			{ class: "card" },
+			h(
+				"div",
+				{ class: "card-head" },
+				grow(h("h2", {}, "联网搜索"), h("p", { class: "hint" }, "只有 deepseek-flash 支持")),
+				switchControl(on, "联网搜索", next => {
+					edit("WebSearch", next ? "1" : "0");
+					renderPage();
+				}),
+			),
+			h("div", { class: "explain" }, h("p", { class: "summary" }, "回答前先上网搜索，回答里附上来源卡片。"), h("p", { class: "state" + (on ? " active" : "") }, "打开：这时 Siri 不能画图。"), h("p", { class: "state" + (on ? "" : " active") }, "关闭：只用模型自己的知识回答。")),
+		);
 	};
 
 	// ---------- 提示词页 ----------
@@ -753,13 +779,13 @@ export function client(boot) {
 	/** 页面 → 里面的卡片（id 就是 renderOne 用的名字） */
 	const PAGES = [
 		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "takeover", "history"] },
-		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "test", "image"] },
+		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "image"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
 		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {

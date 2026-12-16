@@ -151,7 +151,7 @@ function resolveCustomImage(args, id) {
 /**
  * 只整理绘图配置，不要求对话配置完整。设置面板单独测试绘图、列出绘图模型时用。
  * @param {Record<string, string>} args 参数
- * @returns {ReturnType<typeof resolveImage>} 和 resolveConfig(args).image 一样：null 表示没开画图
+ * @returns {ReturnType<typeof resolveImage>} null 表示没开画图（resolveConfig(args).image 在联网搜索打开时也是 null，这里不管联网）
  */
 export const resolveImageConfig = args => resolveImage(args);
 
@@ -159,7 +159,7 @@ export const resolveImageConfig = args => resolveImage(args);
  * 内置服务商的地址、格式、模型和密钥。
  * @param {string} name PROVIDERS 里的名称
  * @param {(key: string) => string} text 读取参数
- * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body）；失败时 { ok: false, error, provider, label, model }
+ * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body；打开了联网搜索且这个模型支持时还有 serverTools）；失败时 { ok: false, error, provider, label, model }
  */
 function resolveBuiltin(name, text) {
 	const preset = PROVIDERS[name];
@@ -167,6 +167,7 @@ function resolveBuiltin(name, text) {
 	const key = text(`${preset.arg}Key`).replace(/^Bearer\s+/i, "");
 	const failed = error => ({ ok: false, error, provider: name, label: preset.label, model });
 	const body = preset.body?.(model) ?? {};
+	const serverTools = text("WebSearch") === "1" ? (preset.serverTools?.(model) ?? []) : [];
 
 	let baseURL = preset.baseURL;
 	let format = preset.format;
@@ -193,6 +194,7 @@ function resolveBuiltin(name, text) {
 		maxTokensField: preset.maxTokensField,
 		thirdParty: preset.thirdParty === true,
 		...(Object.keys(body).length > 0 && { body }),
+		...(serverTools.length > 0 && { serverTools }),
 	};
 }
 
@@ -200,7 +202,7 @@ function resolveBuiltin(name, text) {
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty, maxTokens, timeout, policy, system, composePrompt, visionPrompt, image, accountText }，
- *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；
+ *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；内置服务商打开联网搜索后还有 serverTools（这时 image 是 null）；
  *   失败时 { ok: false, error, provider?, label?, model? }（面板和 Siri 里直接显示 error）
  */
 export function resolveConfig(args) {
@@ -212,7 +214,8 @@ export function resolveConfig(args) {
 	const base = customId ? resolveCustom(args, customId) : resolveBuiltin(name, text);
 	if (!base.ok) return base;
 
-	const image = resolveImage(args);
+	// DeepSeek 文档里联网工具不能和别的工具一起用，所以联网搜索打开时不画图
+	const image = base.serverTools ? null : resolveImage(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
 	return {
 		...base,

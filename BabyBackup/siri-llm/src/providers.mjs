@@ -1,5 +1,8 @@
 import { customProviderId, parseProviderId } from "./custom.mjs";
 
+/** DeepSeek 的联网搜索和读链接：由服务商自己执行，请求里只要声明（见 docs/DEVELOPMENT.md） */
+export const DEEPSEEK_WEB_TOOLS = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
+
 /**
  * 内置服务商表。想再兼容一家，在这里加一行即可（OpenAI 兼容的也可以直接用 relay）。
  *
@@ -9,6 +12,7 @@ import { customProviderId, parseProviderId } from "./custom.mjs";
  * - vision：模型能否看图。为 false 时，图片会先被换成一句文字说明，避免模型瞎编
  * - textOnly：能看图的服务商里，个别不能看图的型号（模型名匹配就当不能识图）
  * - body：对话请求里固定带的额外参数，参数是模型名，返回 {} 表示不带
+ * - serverTools：服务商自己执行的工具（联网搜索之类），参数是模型名，返回要放进 tools 的数组；用户打开 WebSearch 才会带上
  * - site：响应里 continue_url 指向的网页（继续对话的入口）
  * - maxTokensField：设置「最多生成多少 token」时用的字段名，默认 max_tokens
  * - image：这家有画图接口，一般是 OpenAI 风格的 /images/generations（Gemini 例外，走原生接口，见 image.mjs）。
@@ -67,6 +71,8 @@ export const PROVIDERS = {
 		textOnly: /^deepseek-v4-pro/i,
 		// 默认开思考，而带工具的请求要回传全部历史思考内容，否则 400；关掉思考，和原来的 deepseek-chat 一样
 		body: () => ({ thinking: { type: "disabled" } }),
+		// 官方文档只列了 deepseek-flash；关思考时是普通联网搜索，回答带引用
+		serverTools: model => (/^deepseek-flash$/i.test(model) ? DEEPSEEK_WEB_TOOLS : []),
 		site: "https://chat.deepseek.com",
 	},
 	// 地址、格式、模型名都由用户在模块参数里填

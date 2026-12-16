@@ -6,7 +6,6 @@ import { headerOf } from "./headers.mjs";
 import { IMAGE_TOOL, generateImage, publishImage } from "./image.mjs";
 import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
-import { announceMove } from "./notice.mjs";
 import { notify } from "./notify.mjs";
 import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
 import { recallConversation, rememberConversation } from "./session.mjs";
@@ -66,19 +65,19 @@ function readRequest(raw, headers) {
 }
 
 /**
- * 请求模型。模型或中转不支持工具调用时，去掉工具再试一次（这时只能聊天，不能画图）。
- * @param {object} cfg resolveConfig 的成功结果
+ * 请求模型。模型或中转不支持工具调用时，去掉工具再试一次（这时只能聊天，不能画图、不能联网搜索）。
+ * @param {object} cfg resolveConfig 的成功结果（有 serverTools 的话一并带上）
  * @param {object[]} input 内部消息
  * @param {object[]|undefined} tools 可以让模型调用的工具
  * @param {() => number} left 还剩多少秒
- * @returns {Promise<{text:string,toolCalls:object[]}>} 模型的回答
+ * @returns {Promise<{text:string,toolCalls:object[],annotations?:object[]}>} 模型的回答
  */
 async function askModel(cfg, input, tools, left) {
 	try {
-		return await callModel(cfg, input, { tools, timeout: left() });
+		return await callModel(cfg, input, { tools, serverTools: cfg.serverTools, timeout: left() });
 	} catch (error) {
-		if (!tools || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
-		log.warn("模型或中转不支持工具调用，改用普通对话（这样不能画图）");
+		if (!(tools || cfg.serverTools) || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
+		log.warn("模型或中转不支持工具调用，改用普通对话（不能画图，也不能联网搜索）");
 		return callModel(cfg, input, { timeout: left() });
 	}
 }
@@ -129,14 +128,14 @@ async function compose(cfg, messages, started) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
- * @returns {Promise<{ok:boolean,kind:"text",text:string,error?:string}>} 本次结果；失败时 text 是给用户看的说明
+ * @returns {Promise<{ok:boolean,kind:"text",text:string,annotations?:object[],error?:string}>} 本次结果；失败时 text 是给用户看的说明
  */
 async function see(cfg, messages, started) {
 	if (!cfg.vision) return { ok: false, kind: "text", text: noVisionText(cfg), error: "当前模型不支持识图" };
 	try {
 		const reply = await callModel(cfg, messages, { system: cfg.visionPrompt, timeout: secondsLeft(started, cfg.timeout) });
 		const text = reply.text.trim();
-		return text ? { ok: true, kind: "text", text } : failure(cfg, "模型没有返回内容。");
+		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
@@ -147,7 +146,7 @@ async function see(cfg, messages, started) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
- * @returns {Promise<{ok:boolean,kind:"text"|"image",text:string,error?:string,image?:object}>} 本次结果；失败时 text 是给用户看的说明
+ * @returns {Promise<{ok:boolean,kind:"text"|"image",text:string,annotations?:object[],error?:string,image?:object}>} 本次结果；失败时 text 是给用户看的说明；annotations 是联网搜索的来源引用
  */
 async function converse(cfg, messages, started) {
 	const left = () => secondsLeft(started, cfg.timeout);
@@ -163,7 +162,7 @@ async function converse(cfg, messages, started) {
 	const call = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
 	if (call) return drawImage(cfg, messages, call, reply.text, left);
 	const text = reply.text.trim();
-	return text ? { ok: true, kind: "text", text } : fail("模型没有返回内容。");
+	return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : fail("模型没有返回内容。");
 }
 
 /**
@@ -191,9 +190,9 @@ function openSession(url, asked) {
  */
 function buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session }) {
 	if (mode === "compose") return buildComposeBody({ text: outcome.text, refinements: outcome.refinements ?? BLANK_REFINEMENTS, contentKey, continueUrl, session });
-	if (feature === "vision") return buildSiriBody({ text: outcome.text, continueUrl, summary: visionSummary(outcome.text), model: SIRI_VISION_MODEL_ID, session });
+	if (feature === "vision") return buildSiriBody({ text: outcome.text, continueUrl, summary: visionSummary(outcome.text), model: SIRI_VISION_MODEL_ID, session, annotations: outcome.annotations });
 	const summary = deriveSummary(messages);
-	return outcome.ok && outcome.kind === "image" ? buildSiriImageBody({ ...outcome.image, caption: outcome.text, summary, continueUrl, session }) : buildSiriBody({ text: outcome.text, continueUrl, summary, session });
+	return outcome.ok && outcome.kind === "image" ? buildSiriImageBody({ ...outcome.image, caption: outcome.text, summary, continueUrl, session }) : buildSiriBody({ text: outcome.text, continueUrl, summary, session, annotations: outcome.annotations });
 }
 
 /**
@@ -211,7 +210,6 @@ export async function run() {
 	try {
 		const args = loadArgs();
 		setLogLevel(args.LogLevel);
-		announceMove();
 		const request = readRequest(globalThis.$request?.body, globalThis.$request?.headers);
 		if (!request) {
 			log.warn("请求体不是预期的 Siri 格式，已原样放行");

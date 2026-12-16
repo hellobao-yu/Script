@@ -519,6 +519,26 @@ test("save：保存开关后立刻生效（面板里关掉的，请求脚本就�
 	assert.equal(view.features.find(item => item.id === "account").enabled, true, "删掉保存项后又用模块参数（默认打开）");
 });
 
+test("联网搜索开关：state 里默认是 0（没填、填空、填别的都当关着）；面板里存成 1 后，DeepSeek 的配置带上联网工具并不画图；删掉保存项又回到模块参数", async () => {
+	for (const value of [undefined, "", "true"]) {
+		fresh({ Provider: "deepseek", DeepSeekKey: "sk-ds", ImageProvider: "grok", GrokKey: "g", ...(value !== undefined && { WebSearch: value }) });
+		assert.equal((await api("state")).values.WebSearch, "0", `WebSearch=${value}`);
+		assert.equal(resolveConfig(loadArgs()).serverTools, undefined);
+	}
+	fresh({ Provider: "deepseek", DeepSeekKey: "sk-ds", ImageProvider: "grok", GrokKey: "g" });
+	let view = await api("save", { set: { WebSearch: "开" } });
+	assert.deepEqual(readSettings(), { WebSearch: "1" });
+	assert.equal(view.values.WebSearch, "1");
+	const cfg = resolveConfig(loadArgs());
+	assert.equal(cfg.serverTools.length, 2);
+	assert.equal(cfg.image, null);
+	assert.equal(view.config.image.ok, true, "面板上的绘图配置不受影响，只是联网时不用");
+	await rejects(api("save", { set: { WebSearch: "maybe" } }), 400, /开关只能填 1/);
+	view = await api("save", { remove: ["WebSearch"] });
+	assert.equal(view.values.WebSearch, "0");
+	assert.equal(resolveConfig(loadArgs()).image.ok, true);
+});
+
 test("save：面板里的开关盖住模块参数：模块参数关着，面板里能打开", async () => {
 	fresh({ EnableChat: "0" });
 	assert.equal((await api("state")).features.find(item => item.id === "chat").enabled, false);

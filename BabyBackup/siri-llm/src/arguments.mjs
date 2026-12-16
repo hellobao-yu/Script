@@ -34,6 +34,7 @@ export const ARGUMENTS = [
 	{ name: "RelayKey", value: "", desc: ["[中转] 密钥", "自己搭的中转不需要密钥时可以留空。"] },
 	{ name: "RelayModel", value: "", desc: ["[中转] 模型名称", "按中转给的名称填写，必填。"] },
 	{ name: "RelayFormat", value: "openai", options: ["openai", "anthropic"], desc: ["[中转] 接口格式", "    ├ openai: OpenAI 格式（绝大多数中转）", "    └ anthropic: Claude 格式", "不确定就保持 openai。"] },
+	{ name: "WebSearch", value: "0", options: ON_OFF, desc: ["[联网] DeepSeek 联网搜索", "    ├ 1: 先上网搜索再回答，附来源卡片，这时不能画图", "    └ 0: 不联网（默认）", "只有 DeepSeek 的 deepseek-flash 支持。"] },
 	{
 		name: "ImageProvider",
 		value: "",

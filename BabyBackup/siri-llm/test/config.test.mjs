@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, maskKey, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
 import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
-import { resolveProviderName } from "../src/providers.mjs";
+import { DEEPSEEK_WEB_TOOLS, resolveProviderName } from "../src/providers.mjs";
 import { argString } from "./helpers.mjs";
 
 test("parseArgument：值里可以放 & = % + 这些字符，不会被截断", () => {
@@ -113,6 +113,36 @@ test("resolveConfig：预设里固定带的请求参数（Grok 降推理强度�
 	assert.deepEqual([pick("grok", "GrokKey"), pick("grok", "GrokKey", "grok-4.3"), pick("grok", "GrokKey", "grok-4.5")], [low, low, low]);
 	for (const model of ["grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning", "grok-3", "grok-4.70"]) assert.equal(pick("grok", "GrokKey", model), undefined, model);
 	for (const [provider, key] of [["claude", "ClaudeKey"], ["gemini", "GeminiKey"]]) assert.equal(pick(provider, key), undefined, provider);
+});
+
+test("resolveConfig：WebSearch 只认 1；打开后 deepseek-flash 带上联网工具、关思考、不画图；别的型号和别的服务商不受影响", () => {
+	const ds = extra => resolveConfig({ Provider: "deepseek", DeepSeekKey: "k", ...extra });
+	const draw = { ImageProvider: "grok", GrokKey: "g" };
+
+	assert.equal(ds().serverTools, undefined, "默认不联网");
+	for (const value of ["0", "", "true", "on"]) assert.equal(ds({ WebSearch: value }).serverTools, undefined, `WebSearch=${value}`);
+	const on = ds({ WebSearch: "1" });
+	assert.deepEqual(on.serverTools, DEEPSEEK_WEB_TOOLS);
+	assert.deepEqual(on.body, { thinking: { type: "disabled" } }, "联网搜索要在关思考的情况下用");
+	assert.deepEqual(ds({ WebSearch: "1", DeepSeekModel: "DeepSeek-Flash" }).serverTools, DEEPSEEK_WEB_TOOLS, "模型名不分大小写");
+
+	for (const model of ["deepseek-v4-pro", "deepseek-chat", "deepseek-flash-x"]) assert.equal(ds({ WebSearch: "1", DeepSeekModel: model }).serverTools, undefined, model);
+	for (const [provider, key] of [
+		["grok", "GrokKey"],
+		["claude", "ClaudeKey"],
+		["openai", "OpenAIKey"],
+		["gemini", "GeminiKey"],
+	]) {
+		assert.equal(resolveConfig({ Provider: provider, [key]: "k", WebSearch: "1" }).serverTools, undefined, provider);
+	}
+	assert.equal(resolveConfig({ Provider: "relay", RelayURL: "https://a.com/v1", RelayModel: "m", WebSearch: "1" }).serverTools, undefined);
+
+	// 联网工具不能和画图工具一起发：打开后 image 是 null，内置提示词也不再说能画图
+	assert.equal(ds(draw).image.ok, true);
+	assert.equal(ds({ ...draw, WebSearch: "1" }).image, null);
+	assert.equal(ds({ ...draw, WebSearch: "1" }).system, defaultSystemPrompt(false));
+	assert.equal(ds({ ...draw, WebSearch: "1", DeepSeekModel: "deepseek-v4-pro" }).image.ok, true, "这个型号用不了联网，画图照旧");
+	assert.equal(resolveImageConfig({ ...draw, Provider: "deepseek", DeepSeekKey: "k", WebSearch: "1" }).ok, true, "resolveImageConfig 不管联网");
 });
 
 test("resolveConfig：Grok 的回答长度用 max_completion_tokens（max_tokens 已弃用）；别家不变", () => {

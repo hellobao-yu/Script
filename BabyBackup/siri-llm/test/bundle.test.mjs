@@ -305,3 +305,20 @@ test("请求脚本（打包后）：写作工具的「撰写」请求按 {body, 
 	assert.equal(JSON.parse(surge.store.get("SiriLLM")).last.feature, "compose");
 	assert.ok(up.requests[0].body.messages[0].content.includes("另起一行只写 @@@"), "模型拿到了输出格式的要求");
 });
+
+test("请求脚本（打包后）：DeepSeek 打开联网搜索后带联网工具，来源卡片写进响应", async t => {
+	const up = await startUpstream((_, res) => reply(res, { choices: [{ message: { content: "搜索回答", annotations: [{ type: "url_citation", url_citation: { url: "https://api-docs.deepseek.com", title: "DeepSeek API" } }] } }] }));
+	t.after(() => up.close());
+	const surge = createSurge();
+	surge.route = url => url.replace("https://api.deepseek.com", up.url);
+	const argument = argString({ Provider: "deepseek", DeepSeekKey: "sk-ds-bundle", WebSearch: "1" });
+
+	const out = await runBundle("SiriLLM.request.js", { surge, body: siriBody([{ type: "text", text: "DeepSeek 最近有什么更新" }]), argument });
+	const frames = parseFrames(out.response.body);
+	assert.equal(joinDeltas(frames).json.content, "搜索回答");
+	const added = frames.filter(f => f.event.endsWith("text.annotations[].added"));
+	assert.equal(added.length, 1);
+	assert.equal(added[0].data[added[0].event].annotation.url_citation.url, "https://api-docs.deepseek.com");
+	assert.deepEqual(up.requests[0].body.tools, [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }]);
+	assert.deepEqual(up.requests[0].body.thinking, { type: "disabled" });
+});
